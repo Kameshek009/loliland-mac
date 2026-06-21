@@ -1,0 +1,28 @@
+# --- Build outputs ---
+LoliLand.app/
+*.dmg
+llhide-agent.jar
+jre/
+.render_bg
+render_bg
+
+# --- Generated assets ---
+AppIcon.icns
+AppIcon.iconset/
+dmg-bg.png
+
+# --- Proprietary: NOT redistributable (belongs to LoliLand) ---
+# Provide your own from your LoliLand install; passed to build.sh.
+launcher.jar
+LoliLand.png
+favicon.ico
+
+# --- Compiled agent classes ---
+agent/**/*.class
+
+# --- DMG build scratch ---
+.dmg-stage/
+.dmg-rw.dmg
+
+# --- macOS ---
+.DS_Store
