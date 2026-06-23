@@ -6,7 +6,7 @@
 # Usage:  ./build.sh /path/to/launcher.jar
 #         (or place launcher.jar next to this script and run ./build.sh)
 #
-# Requirements: macOS + Command Line Tools (swiftc) + a JDK 17 (for javac/jlink).
+# Requirements: macOS + Command Line Tools (swiftc) + a JDK 17 (for javac/jlink/patch).
 set -e
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,18 +21,31 @@ SWIFTC="$CLT/usr/bin/swiftc"; [ -x "$SWIFTC" ] || SWIFTC="$(xcrun --find swiftc)
 SDK="$(DEVELOPER_DIR="$CLT" xcrun --show-sdk-path)"
 swiftc_clt() { DEVELOPER_DIR="$CLT" "$SWIFTC" -sdk "$SDK" "$@"; }
 
-# JDK 17 for building the agent + jlink runtime.
+# JDK 17 for patching launcher.jar + jlink runtime.
 JDK="${JAVA_HOME:-$(/usr/libexec/java_home -v 17 2>/dev/null)}"
 [ -x "$JDK/bin/javac" ] || { echo "Need a JDK 17 — install one or set JAVA_HOME."; exit 1; }
 
 [ -f "$LAUNCHER_JAR" ] || { echo "launcher.jar not found at: $LAUNCHER_JAR
 Pass it explicitly:  ./build.sh /path/to/launcher.jar"; exit 1; }
 
-# --- 1. window-hiding agent ----------------------------------------------------
-echo "Building agent…"
-"$JDK/bin/javac" -d "$HERE/agent" "$HERE/agent/llhide/Agent.java"
-"$JDK/bin/jar" cfm "$HERE/llhide-agent.jar" "$HERE/agent/MANIFEST.MF" -C "$HERE/agent" llhide
-rm -f "$HERE"/agent/llhide/*.class
+# --- 1. patch launcher.jar — disable the JCEF window (dead on Apple Silicon) ----
+# The launcher's main() ends by building a Swing JFrame that hosts JCEF/Chromium.
+# JCEF can't get a GL context on arm64, so it throws, the catch reports
+# START_ERROR, and the launcher aborts. The launcher is already written to
+# tolerate a null frame (every getMainFrame() consumer null-checks), so we
+# rewrite LauncherFrame.start() to take that null-frame path: no JFrame, no CEF,
+# no error — the backend runs fully headless and the UI lives in our own window.
+echo "Patching launcher.jar (removing JCEF window)…"
+CACHE="$HERE/.build-cache"; mkdir -p "$CACHE"
+JAVASSIST="$CACHE/javassist.jar"
+if [ ! -f "$JAVASSIST" ]; then
+  echo "Fetching Javassist…"
+  curl -fsSL -o "$JAVASSIST" \
+    "https://repo1.maven.org/maven2/org/javassist/javassist/3.30.2-GA/javassist-3.30.2-GA.jar"
+fi
+"$JDK/bin/javac" -cp "$JAVASSIST" -d "$CACHE" "$HERE/patch/PatchFrame.java"
+PATCHED_JAR="$HERE/launcher-patched.jar"
+"$JDK/bin/java" -cp "$CACHE:$JAVASSIST" PatchFrame "$LAUNCHER_JAR" "$PATCHED_JAR"
 
 # --- 2. compact arm64 JRE (cached) --------------------------------------------
 if [ ! -x "$HERE/jre/bin/java" ]; then
@@ -98,8 +111,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-cp "$HERE/llhide-agent.jar" "$APP/Contents/Resources/llhide-agent.jar"
-cp "$LAUNCHER_JAR"          "$APP/Contents/Resources/launcher.jar"
+cp "$PATCHED_JAR"           "$APP/Contents/Resources/launcher.jar"
 cp -R "$HERE/jre"           "$APP/Contents/Resources/jre"
 [ -f "$HERE/AppIcon.icns" ] && cp "$HERE/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 

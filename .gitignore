@@ -1,10 +1,12 @@
 # --- Build outputs ---
 LoliLand.app/
 *.dmg
-llhide-agent.jar
 jre/
 .render_bg
 render_bg
+.build-cache/
+# Patched copy of the proprietary launcher.jar — never redistribute.
+launcher-patched.jar
 
 # --- Generated assets ---
 AppIcon.icns
@@ -16,9 +18,6 @@ dmg-bg.png
 launcher.jar
 LoliLand.png
 favicon.ico
-
-# --- Compiled agent classes ---
-agent/**/*.class
 
 # --- DMG build scratch ---
 .dmg-stage/

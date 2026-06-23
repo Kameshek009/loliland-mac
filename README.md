@@ -16,11 +16,14 @@ looks and feels like a real Mac app instead of a Terminal script + browser tab.
 
 - 🪟 Opens the launcher UI in its **own native window** (no browser chrome).
 - ☕️ Bundles a compact **arm64 JRE** — nothing to install.
-- 🫥 **Hides the launcher's empty CEF window.** LoliLand's `launcher.jar` always
-  creates a Swing/CEF frame (and aborts if it can't), but CEF can't render on
-  Apple Silicon, leaving an empty black window. A tiny `-javaagent`
-  ([`agent/llhide`](agent/llhide/Agent.java)) lets the frame exist but moves it
-  off-screen; `-Dapple.awt.UIElement=true` drops its Dock icon.
+- 🩹 **Removes the dead CEF window at the source.** LoliLand's `launcher.jar`
+  builds a Swing frame hosting JCEF/Chromium, which can't get a GL context on
+  Apple Silicon — so it throws and the launcher aborts with `START_ERROR`. The
+  build ([`patch/PatchFrame.java`](patch/PatchFrame.java)) rewrites
+  `LauncherFrame.start()` to take the launcher's **own** null-frame fallback
+  (every `getMainFrame()` consumer already null-checks): no JFrame, no CEF, no
+  error. The backend then runs **fully headless** (`-Djava.awt.headless=true`) —
+  no hidden window, no javaagent, no Dock-icon hacks.
 - 🎮 Click **Play** → the launcher hands off to the game (its own native
   arm64 runtime) and this window closes itself.
 - 🔗 External links open in your default browser.
@@ -33,7 +36,7 @@ Requirements: macOS 11+ on Apple Silicon, **Command Line Tools** (`xcode-select
 ```sh
 # 1. Get launcher.jar from your LoliLand install, e.g.:
 #    ~/.../AppData/Roaming/.loliland/launcher.jar
-# 2. Build the .app (generates the agent, JRE, icon and DMG background):
+# 2. Build the .app (patches launcher.jar, links the JRE, icon, DMG background):
 ./build.sh /path/to/launcher.jar
 
 # 3. (optional) Build the styled installer DMG:
@@ -59,7 +62,7 @@ xattr -dr com.apple.quarantine /Applications/LoliLand.app
 | Path | Role |
 |------|------|
 | [`main.swift`](main.swift) | Native window; starts the backend, shows the UI, manages lifecycle |
-| [`agent/llhide/Agent.java`](agent/llhide/Agent.java) | `-javaagent` that moves the launcher's empty frame off-screen |
+| [`patch/PatchFrame.java`](patch/PatchFrame.java) | Build-time jar patch: routes `LauncherFrame.start()` to the null-frame fallback so no JCEF window is created |
 | [`render_bg.swift`](render_bg.swift) | Renders the DMG background |
 | [`build.sh`](build.sh) | Assembles the self-contained `.app` |
 | [`build_dmg.sh`](build_dmg.sh) | Builds the styled `.dmg` |

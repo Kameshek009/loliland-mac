@@ -15,39 +15,22 @@ func bundledLauncherJar() -> String? {
     return nil
 }
 
-// Returns a writable working dir that contains launcher.jar. Prefers an existing
-// install (keeps the user's login + downloaded game), otherwise bootstraps a
-// clean dir from the bundled launcher.jar — no Wine path required on fresh Macs.
-func resolveWorkDir() -> String? {
+// A stable, writable working directory to run the backend from. We run the
+// patched bundled jar by absolute path, and the launcher resolves its real
+// install/data dirs from absolute ~/ paths (LauncherHelper), so this dir only
+// needs to exist and be writable — we no longer copy the 84 MB jar anywhere.
+// Prefer an existing install dir if present (keeps things familiar).
+func resolveWorkDir() -> String {
     let fm = FileManager.default
     let home = NSHomeDirectory()
     let user = NSUserName()
 
     let legacy = "\(home)/.wine/drive_c/users/\(user)/AppData/Roaming/.loliland"
-    if fm.fileExists(atPath: "\(legacy)/launcher.jar") { return legacy }
+    if fm.fileExists(atPath: legacy) { return legacy }
 
-    let clean = "\(home)/Library/Application Support/LoliLand/launcher"
-    if fm.fileExists(atPath: "\(clean)/launcher.jar") { return clean }
-
-    guard let src = bundledLauncherJar() else { return nil }
-    do {
-        try fm.createDirectory(atPath: clean, withIntermediateDirectories: true)
-        try fm.copyItem(atPath: src, toPath: "\(clean)/launcher.jar")
-        return clean
-    } catch {
-        return nil
-    }
-}
-
-// llhide agent that moves the launcher's empty window off-screen.
-// Prefer the copy bundled in the .app; fall back to the dev build location.
-func agentJarPath() -> String? {
-    if let r = Bundle.main.resourcePath {
-        let bundled = "\(r)/llhide-agent.jar"
-        if FileManager.default.fileExists(atPath: bundled) { return bundled }
-    }
-    let dev = "\(NSHomeDirectory())/loliland-launcher/llhide-agent.jar"
-    return FileManager.default.fileExists(atPath: dev) ? dev : nil
+    let dir = "\(home)/Library/Application Support/LoliLand/launcher"
+    try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    return dir
 }
 
 func javaPath() -> String {
@@ -162,21 +145,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
             return
         }
         let java = javaPath()
-        guard let dir = resolveWorkDir() else {
-            fail("launcher.jar не найден и не удалось развернуть из бандла.")
+        let dir = resolveWorkDir()
+        // The bundled launcher.jar is patched (LauncherFrame.start → null-frame
+        // fallback) so it never builds the Swing+JCEF window that's dead on arm64.
+        // No window is created, so the backend runs fully headless — no hidden
+        // window, no javaagent. The web UI lives in this app's window instead.
+        // Run the patched bundled jar by absolute path; the launcher resolves its
+        // install/data dirs from absolute ~/ paths, so cwd only needs to be writable.
+        let jar = bundledLauncherJar() ?? "\(dir)/launcher.jar"
+        guard FileManager.default.fileExists(atPath: jar) else {
+            fail("launcher.jar не найден ни в бандле, ни в рабочей папке.")
             return
         }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: java)
-        var jvmArgs: [String] = []
-        // Hide the launcher's own (empty/black) Swing+CEF window: keep it created
-        // — the launcher aborts otherwise — but move it off-screen via our agent,
-        // and drop its Dock icon. The web UI lives in this app's window instead.
-        if let agent = agentJarPath() {
-            jvmArgs.append("-javaagent:\(agent)")
-        }
-        jvmArgs.append("-Dapple.awt.UIElement=true")
-        proc.arguments = jvmArgs + ["-jar", "launcher.jar"]
+        proc.arguments = ["-Djava.awt.headless=true", "-jar", jar]
         proc.currentDirectoryURL = URL(fileURLWithPath: dir)
         if let logFH = FileHandle(forWritingAtPath: LOG_PATH) {
             logFH.truncateFile(atOffset: 0)
